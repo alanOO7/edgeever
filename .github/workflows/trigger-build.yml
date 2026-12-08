@@ -1,0 +1,41 @@
+name: Trigger EdgeEver Build
+
+# 兜底触发器：Workers Builds 的 Git 连接缺少 GitHub App grant，
+# push 事件到不了 Cloudflare。这里在官方同步工作流完成后主动调用 Builds API。
+on:
+  workflow_run:
+    workflows: ["Update deployed EdgeEver"]
+    types: [completed]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Cloudflare Workers Build
+        run: |
+          set -e
+          echo "Triggering build for tag ${CF_WORKER_TAG} on branch main"
+          RESP=$(curl -sS -w "\n%{http_code}" -X POST \
+            "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/builds/workers/${CF_WORKER_TAG}/builds" \
+            -H "Authorization: Bearer ${CF_API_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{"branch":"main"}')
+          CODE=$(echo "$RESP" | tail -n1)
+          BODY=$(echo "$RESP" | sed '$d')
+          echo "HTTP $CODE"
+          echo "$BODY" | head -c 800
+          echo
+          if [ "$CODE" != "200" ] && [ "$CODE" != "201" ]; then
+            echo "::error::Build trigger failed with HTTP $CODE"
+            exit 1
+          fi
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_WORKER_TAG: ${{ secrets.CF_WORKER_TAG }}
